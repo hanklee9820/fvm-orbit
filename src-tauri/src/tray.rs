@@ -14,6 +14,7 @@ struct CachedTrayState {
     cached_versions: Vec<String>,
     cache_size_label: String,
     available_update: Option<String>,
+    available_cli_update: Option<String>,
 }
 
 impl Default for CachedTrayState {
@@ -23,6 +24,7 @@ impl Default for CachedTrayState {
             cached_versions: Vec::new(),
             cache_size_label: "0 B".to_string(),
             available_update: None,
+            available_cli_update: None,
         }
     }
 }
@@ -100,6 +102,7 @@ pub fn build_tray_menu(
     cached_versions: &[String],
     cache_size_label: &str,
     available_update: Option<&str>,
+    available_cli_update: Option<&str>,
 ) -> tauri::Result<Menu<tauri::Wry>> {
     let locale = current_locale();
     let s = TrayStrings::for_locale(locale);
@@ -143,9 +146,17 @@ pub fn build_tray_menu(
     };
 
     let refresh_item = MenuItem::with_id(app, "tray_refresh", s.refresh, true, None::<&str>)?;
-    let check_updates_label = match (locale, available_update) {
-        (AppLocale::Zh, Some(ver)) => format!("发现新版本 v{ver}…"),
-        (AppLocale::En, Some(ver)) => format!("Update Available (v{ver})…"),
+    let check_updates_label = match (locale, available_update, available_cli_update) {
+        (AppLocale::Zh, Some(app_ver), Some(cli_ver)) => {
+            format!("发现新版本 (App v{app_ver} · CLI v{cli_ver})…")
+        }
+        (AppLocale::En, Some(app_ver), Some(cli_ver)) => {
+            format!("Updates Available (App v{app_ver} · CLI v{cli_ver})…")
+        }
+        (AppLocale::Zh, Some(ver), None) => format!("发现新版本 v{ver}…"),
+        (AppLocale::En, Some(ver), None) => format!("Update Available (v{ver})…"),
+        (AppLocale::Zh, None, Some(cli_ver)) => format!("发现 FVM CLI 新版本 v{cli_ver}…"),
+        (AppLocale::En, None, Some(cli_ver)) => format!("FVM CLI Update Available (v{cli_ver})…"),
         _ => s.check_updates.to_string(),
     };
     let check_updates_item = MenuItem::with_id(
@@ -189,7 +200,7 @@ pub fn init_tray(app: &AppHandle) -> tauri::Result<()> {
     let icon_bytes: &[u8] = include_bytes!("../icons/32x32.png");
 
     let icon = Image::from_bytes(icon_bytes)?;
-    let menu = build_tray_menu(app, None, &[], "0 B", None)?;
+    let menu = build_tray_menu(app, None, &[], "0 B", None, None)?;
 
     let _tray = TrayIconBuilder::with_id(TRAY_ID)
         .icon(icon)
@@ -253,6 +264,7 @@ fn apply_tray_menu_and_tooltip(app: &AppHandle, state: &CachedTrayState) {
             &state.cached_versions,
             &state.cache_size_label,
             state.available_update.as_deref(),
+            state.available_cli_update.as_deref(),
         ) {
             let _ = tray.set_menu(Some(menu));
         }
@@ -294,6 +306,15 @@ pub fn update_tray_available_update(app: &AppHandle, version: Option<&str>) {
     let next = {
         let mut guard = tray_state_store().lock();
         guard.available_update = version.map(String::from);
+        guard.clone()
+    };
+    apply_tray_menu_and_tooltip(app, &next);
+}
+
+pub fn update_tray_available_cli_update(app: &AppHandle, version: Option<&str>) {
+    let next = {
+        let mut guard = tray_state_store().lock();
+        guard.available_cli_update = version.map(String::from);
         guard.clone()
     };
     apply_tray_menu_and_tooltip(app, &next);

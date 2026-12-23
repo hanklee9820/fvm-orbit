@@ -15,7 +15,7 @@ import { testProxyConnectivity } from "../services/fvmBridge";
 import {
   FALLBACK_APP_VERSION,
   getProxyDisplaySummary,
-  hasVisibleAppUpdate,
+  hasAnyVisibleUpdate,
   resolveEffectiveAppIcon,
   useFvmStore,
 } from "../store/useFvmStore";
@@ -73,6 +73,8 @@ export function SettingsModal() {
     appVersionInfo,
     updateResult,
     skippedUpdateVersion,
+    fvmCliUpdateResult,
+    skippedFvmCliVersion,
   } = useFvmStore();
 
   const [draft, setDraft] = useState<ProxySettings>(proxySettings);
@@ -233,7 +235,12 @@ export function SettingsModal() {
         ? t("common.langBadgeZh")
         : t("common.langBadgeEn");
 
-  const hasUpdateBadge = hasVisibleAppUpdate(updateResult, skippedUpdateVersion);
+  const hasUpdateBadge = hasAnyVisibleUpdate(
+    updateResult,
+    skippedUpdateVersion,
+    fvmCliUpdateResult,
+    skippedFvmCliVersion
+  );
   const currentVersion =
     appVersionInfo?.version ?? updateResult?.currentVersion ?? FALLBACK_APP_VERSION;
   const updatesNavBadge = hasUpdateBadge

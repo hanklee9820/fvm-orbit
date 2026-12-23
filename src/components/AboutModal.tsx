@@ -22,6 +22,7 @@ import {
   FALLBACK_APP_VERSION,
   formatBytes,
   hasVisibleAppUpdate,
+  hasVisibleFvmCliUpdate,
   resolveEffectiveAppIcon,
   resolveEffectiveTheme,
   useFvmStore,
@@ -56,6 +57,9 @@ export function AboutModal() {
     checkingUpdates,
     updateResult,
     skippedUpdateVersion,
+    checkingFvmCliUpdate,
+    fvmCliUpdateResult,
+    skippedFvmCliVersion,
     checkForUpdates,
     openSettings,
     pushToast,
@@ -112,6 +116,8 @@ export function AboutModal() {
   const repoUrl = appVersionInfo?.repoUrl ?? DEFAULT_REPO_URL;
   const releasesUrl = appVersionInfo?.releasesUrl ?? DEFAULT_RELEASES_URL;
   const hasUpdate = hasVisibleAppUpdate(updateResult, skippedUpdateVersion);
+  const hasCliUpdate = hasVisibleFvmCliUpdate(fvmCliUpdateResult, skippedFvmCliVersion);
+  const anyChecking = checkingUpdates || checkingFvmCliUpdate;
 
   const fvmVersion = snapshot?.context.fvmVersion ?? null;
   const globalSdk = snapshot?.context.globalVersion ?? null;
@@ -138,9 +144,20 @@ export function AboutModal() {
   };
 
   const handleCopyDiagnostics = () => {
+    const cliMethod = fvmCliUpdateResult
+      ? fvmCliUpdateResult.installMethodDetail
+        ? `${fvmCliUpdateResult.installMethod} · ${fvmCliUpdateResult.installMethodDetail}`
+        : fvmCliUpdateResult.installMethod
+      : null;
     const lines = [
       `FVM Orbit: v${currentVersion} (${platformLabel})`,
-      `FVM CLI: ${fvmVersion ? `v${fvmVersion}` : "N/A"}`,
+      `FVM CLI: ${
+        fvmVersion
+          ? cliMethod
+            ? `v${fvmVersion} (${cliMethod})`
+            : `v${fvmVersion}`
+          : "N/A"
+      }`,
       `Global SDK: ${globalSdk ?? "Not set"}`,
       snapshot
         ? `Workspace: ${sdkCount} SDKs (${cacheSizeLabel ?? "0 B"}) · ${projectCount} projects`
@@ -156,7 +173,7 @@ export function AboutModal() {
 
   const handleUpdateAction = () => {
     closeAbout();
-    if (hasUpdate) {
+    if (hasUpdate || hasCliUpdate) {
       openSettings("updates");
     } else {
       void checkForUpdates({ manual: true, openModal: true });
@@ -398,9 +415,28 @@ export function AboutModal() {
           {/* 2×2 Live Environment Telemetry Bento */}
           <div className="grid grid-cols-2 gap-2">
             <div className="px-3 py-2.5 rounded-xl bg-[var(--background)] border border-[var(--border)] space-y-1 min-w-0">
-              <div className="flex items-center gap-1.5 text-[11px] text-[var(--muted-foreground)]">
-                <Terminal className="w-3 h-3 shrink-0 text-[var(--accent)]" />
-                <span className="truncate">{t("about.fvmCliLabel")}</span>
+              <div className="flex items-center justify-between gap-1.5 text-[11px] text-[var(--muted-foreground)]">
+                <span className="flex items-center gap-1.5 min-w-0">
+                  <Terminal className="w-3 h-3 shrink-0 text-[var(--accent)]" />
+                  <span className="truncate">{t("about.fvmCliLabel")}</span>
+                </span>
+                {fvmCliUpdateResult?.hasUpdate && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      closeAbout();
+                      openSettings("updates");
+                    }}
+                    title={t("about.fvmCliUpdateTooltip", {
+                      version: fvmCliUpdateResult.latestVersion,
+                    })}
+                    className="px-1.5 py-0.5 rounded bg-[var(--primary)]/14 text-[var(--primary)] hover:bg-[var(--primary)]/22 font-mono font-semibold text-[10px] transition cursor-pointer shrink-0 whitespace-nowrap"
+                  >
+                    {t("about.fvmCliUpdateBadge", {
+                      version: fvmCliUpdateResult.latestVersion,
+                    })}
+                  </button>
+                )}
               </div>
               <div className="flex items-center gap-1.5 text-xs font-mono font-semibold text-[var(--foreground)] truncate tabular-nums">
                 <span
@@ -536,22 +572,24 @@ export function AboutModal() {
           <button
             type="button"
             onClick={handleUpdateAction}
-            disabled={checkingUpdates}
+            disabled={anyChecking}
             className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] hover:opacity-90 text-xs font-semibold transition cursor-pointer disabled:opacity-60"
           >
-            {checkingUpdates ? (
+            {anyChecking ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            ) : hasUpdate ? (
+            ) : hasUpdate || hasCliUpdate ? (
               <ArrowUpCircle className="w-3.5 h-3.5" />
             ) : (
               <RefreshCw className="w-3.5 h-3.5" />
             )}
             <span>
-              {checkingUpdates
+              {anyChecking
                 ? t("about.checkingUpdatesBtn")
                 : hasUpdate && updateResult
                   ? t("about.viewUpdateBtn", { version: updateResult.latestVersion })
-                  : t("about.checkUpdatesBtn")}
+                  : hasCliUpdate && fvmCliUpdateResult
+                    ? t("about.upgradeCliBtn", { version: fvmCliUpdateResult.latestVersion })
+                    : t("about.checkUpdatesBtn")}
             </span>
           </button>
         </div>

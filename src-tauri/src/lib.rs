@@ -2,6 +2,7 @@ mod app_icon;
 mod app_menu;
 mod commands;
 mod fvm;
+mod fvm_cli_updater;
 mod i18n;
 mod proxy;
 mod tray;
@@ -64,6 +65,9 @@ pub fn run() {
             commands::download_update_asset,
             commands::cancel_update_download,
             commands::open_downloaded_update,
+            commands::check_fvm_cli_update,
+            commands::upgrade_fvm_cli,
+            commands::cancel_fvm_cli_upgrade,
         ])
         .run(tauri::generate_context!())
         .expect("error while running FVM Orbit");

@@ -1,3 +1,4 @@
+use parking_lot::RwLock;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -13,7 +14,7 @@ const PATH_SEP: char = if cfg!(windows) { ';' } else { ':' };
 const PATH_SEP_STR: &str = if cfg!(windows) { ";" } else { ":" };
 
 static RESOLVED_PATH: OnceLock<String> = OnceLock::new();
-static RESOLVED_FVM_BIN: OnceLock<String> = OnceLock::new();
+static RESOLVED_FVM_BIN: OnceLock<RwLock<Option<String>>> = OnceLock::new();
 
 /// Resolves the user's full PATH including login-shell PATH and common macOS/Windows/Linux package managers.
 /// Packaged desktop bundles often do not inherit interactive terminal PATH unless queried explicitly.
@@ -63,6 +64,7 @@ pub fn resolved_path_env() -> &'static str {
             push_list(&home.join("fvm").join("default").join("bin").to_string_lossy());
             #[cfg(not(windows))]
             {
+                push_list(&home.join("fvm").join("bin").to_string_lossy());
                 push_list(&home.join(".pub-cache/bin").to_string_lossy());
                 push_list(&home.join(".local/bin").to_string_lossy());
             }
@@ -112,30 +114,48 @@ pub fn resolved_path_env() -> &'static str {
     })
 }
 
-/// Resolves the absolute path to the `fvm` executable.
-pub fn resolve_fvm_binary() -> &'static str {
-    RESOLVED_FVM_BIN.get_or_init(|| {
-        if let Some(found) = find_executable_in_path("fvm", resolved_path_env()) {
-            return found.to_string_lossy().to_string();
-        }
-        #[cfg(not(windows))]
-        {
-            let candidates = ["/opt/homebrew/bin/fvm", "/usr/local/bin/fvm"];
-            for cand in candidates {
-                if Path::new(cand).is_file() {
-                    return cand.to_string();
-                }
-            }
-        }
-        #[cfg(windows)]
-        {
-            let cand = r"C:\ProgramData\chocolatey\bin\fvm.exe";
+fn fvm_bin_cache() -> &'static RwLock<Option<String>> {
+    RESOLVED_FVM_BIN.get_or_init(|| RwLock::new(None))
+}
+
+fn detect_fvm_binary_uncached() -> String {
+    if let Some(found) = find_executable_in_path("fvm", resolved_path_env()) {
+        return found.to_string_lossy().to_string();
+    }
+    #[cfg(not(windows))]
+    {
+        let candidates = ["/opt/homebrew/bin/fvm", "/usr/local/bin/fvm"];
+        for cand in candidates {
             if Path::new(cand).is_file() {
                 return cand.to_string();
             }
         }
-        "fvm".to_string()
-    })
+    }
+    #[cfg(windows)]
+    {
+        let cand = r"C:\ProgramData\chocolatey\bin\fvm.exe";
+        if Path::new(cand).is_file() {
+            return cand.to_string();
+        }
+    }
+    "fvm".to_string()
+}
+
+/// Resolves the absolute path to the `fvm` executable, refreshing if the cached path disappeared.
+pub fn resolve_fvm_binary() -> String {
+    if let Some(ref cached) = *fvm_bin_cache().read() {
+        if cached != "fvm" && Path::new(cached).is_file() {
+            return cached.clone();
+        }
+    }
+    refresh_fvm_binary()
+}
+
+/// Unconditionally re-detects and caches the active `fvm` executable path.
+pub fn refresh_fvm_binary() -> String {
+    let resolved = detect_fvm_binary_uncached();
+    *fvm_bin_cache().write() = Some(resolved.clone());
+    resolved
 }
 
 /// Finds the first matching executable on the provided PATH string.

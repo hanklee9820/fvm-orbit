@@ -325,6 +325,7 @@ pub fn pick_recommended_asset(
         .map(|(_, asset)| asset.clone())
 }
 
+#[cfg(test)]
 fn build_result_from_payload(
     payload: GithubReleasePayload,
     current_version: &str,
@@ -379,6 +380,7 @@ fn build_result_from_payload(
     }
 }
 
+#[cfg(test)]
 pub fn parse_github_release_json(
     raw: &str,
     current_version: &str,
@@ -467,10 +469,66 @@ async fn curl_get_json(url: &str, current_version: &str) -> Result<(u16, String,
     Ok((http_code, body, proxy_used))
 }
 
-async fn fetch_latest_via_web_redirect(
-    current_version: &str,
+#[derive(Debug, Clone)]
+pub(crate) struct FetchedGithubRelease {
+    pub tag_name: String,
+    pub name: Option<String>,
+    pub body: Option<String>,
+    pub html_url: String,
+    pub published_at: Option<String>,
+    pub prerelease: bool,
+    pub assets: Vec<ReleaseAssetInfo>,
+    /// "github-api" | "github-redirect" | "no-release"
+    pub checked_via: String,
+    pub proxy_used: Option<String>,
+}
+
+fn payload_to_fetched_release(
+    payload: GithubReleasePayload,
+    releases_page_url: &str,
+    proxy_used: Option<String>,
+) -> FetchedGithubRelease {
+    let assets: Vec<ReleaseAssetInfo> = payload
+        .assets
+        .into_iter()
+        .filter(|a| !is_ignored_asset(&a.name.to_ascii_lowercase()))
+        .map(|a| ReleaseAssetInfo {
+            name: a.name,
+            download_url: a.browser_download_url,
+            size_bytes: a.size,
+        })
+        .collect();
+    let body = payload.body.and_then(|b| {
+        let trimmed = b.trim().to_string();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed)
+        }
+    });
+    let html_url = payload
+        .html_url
+        .filter(|u| !u.trim().is_empty())
+        .unwrap_or_else(|| format!("{releases_page_url}/tag/{}", payload.tag_name));
+
+    FetchedGithubRelease {
+        tag_name: payload.tag_name,
+        name: payload.name,
+        body,
+        html_url,
+        published_at: payload.published_at,
+        prerelease: payload.prerelease,
+        assets,
+        checked_via: "github-api".to_string(),
+        proxy_used,
+    }
+}
+
+async fn fetch_release_via_web_redirect(
+    app_version: &str,
     redirect_url: &str,
-) -> Result<UpdateCheckResult, String> {
+    releases_page_url: &str,
+) -> Result<FetchedGithubRelease, String> {
     let mut cmd = AsyncCommand::new(curl_binary());
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000);
@@ -485,7 +543,7 @@ async fn fetch_latest_via_web_redirect(
         "--max-time",
         "15",
         "-H",
-        &format!("User-Agent: FVM-Orbit/{current_version}"),
+        &format!("User-Agent: FVM-Orbit/{app_version}"),
         "-w",
         "%{http_code}\n%{url_effective}",
     ]);
@@ -520,89 +578,85 @@ async fn fetch_latest_via_web_redirect(
     }
 
     let Some(tag_name) = parse_tag_from_redirect_url(&effective_url) else {
-        return Ok(UpdateCheckResult {
-            current_version: current_version.to_string(),
-            latest_version: current_version.to_string(),
-            tag_name: format!("v{current_version}"),
-            has_update: false,
-            release_name: format!("FVM Orbit v{current_version}"),
-            release_notes: None,
+        return Ok(FetchedGithubRelease {
+            tag_name: String::new(),
+            name: None,
+            body: None,
+            html_url: releases_page_url.to_string(),
             published_at: None,
-            release_url: RELEASES_PAGE_URL.to_string(),
             prerelease: false,
-            recommended_asset: None,
             assets: Vec::new(),
             checked_via: "no-release".to_string(),
             proxy_used,
         });
     };
 
-    let latest_version = normalize_version_str(&tag_name);
-    let has_update = is_newer_version(current_version, &latest_version);
-
-    Ok(UpdateCheckResult {
-        current_version: current_version.to_string(),
-        latest_version: latest_version.clone(),
+    let normalized = normalize_version_str(&tag_name);
+    Ok(FetchedGithubRelease {
         tag_name,
-        has_update,
-        release_name: format!("FVM Orbit v{latest_version}"),
-        release_notes: None,
+        name: None,
+        body: None,
+        html_url: effective_url,
         published_at: None,
-        release_url: effective_url,
-        prerelease: latest_version.contains('-'),
-        recommended_asset: None,
+        prerelease: normalized.contains('-'),
         assets: Vec::new(),
         checked_via: "github-redirect".to_string(),
         proxy_used,
     })
 }
 
-async fn check_for_updates_with_endpoints(
-    current_version: &str,
-    os: &str,
-    arch: &str,
+pub(crate) async fn fetch_github_release_with_endpoints(
+    app_version: &str,
     latest_api_url: &str,
     list_api_url: &str,
     web_redirect_url: &str,
-) -> Result<UpdateCheckResult, String> {
-    let (status, body, proxy_used) = curl_get_json(latest_api_url, current_version).await?;
+    releases_page_url: &str,
+) -> Result<FetchedGithubRelease, String> {
+    let (status, body, proxy_used) = curl_get_json(latest_api_url, app_version).await?;
 
     if status == 200 {
-        return parse_github_release_json(&body, current_version, os, arch, proxy_used);
+        let payload: GithubReleasePayload = serde_json::from_str(&body).map_err(|e| {
+            format!(
+                "{}: {e}",
+                crate::i18n::pick(
+                    "解析 GitHub Release 响应失败",
+                    "Failed to parse GitHub Release JSON"
+                )
+            )
+        })?;
+        return Ok(payload_to_fetched_release(
+            payload,
+            releases_page_url,
+            proxy_used,
+        ));
     }
 
     // Handle GitHub API rate limiting gracefully via web redirect fallback
     if status == 403 || status == 429 {
-        return fetch_latest_via_web_redirect(current_version, web_redirect_url).await;
+        return fetch_release_via_web_redirect(app_version, web_redirect_url, releases_page_url)
+            .await;
     }
 
     // If /releases/latest returns 404 (e.g. only prereleases or no releases yet), inspect /releases list
     if status == 404 {
-        let (list_status, list_body, list_proxy) =
-            curl_get_json(list_api_url, current_version).await?;
+        let (list_status, list_body, list_proxy) = curl_get_json(list_api_url, app_version).await?;
         if list_status == 200 {
             let releases: Vec<GithubReleasePayload> =
                 serde_json::from_str(&list_body).unwrap_or_default();
             if let Some(first) = releases.into_iter().find(|r| !r.draft) {
-                return Ok(build_result_from_payload(
+                return Ok(payload_to_fetched_release(
                     first,
-                    current_version,
-                    os,
-                    arch,
+                    releases_page_url,
                     list_proxy,
                 ));
             }
-            return Ok(UpdateCheckResult {
-                current_version: current_version.to_string(),
-                latest_version: current_version.to_string(),
-                tag_name: format!("v{current_version}"),
-                has_update: false,
-                release_name: format!("FVM Orbit v{current_version}"),
-                release_notes: None,
+            return Ok(FetchedGithubRelease {
+                tag_name: String::new(),
+                name: None,
+                body: None,
+                html_url: releases_page_url.to_string(),
                 published_at: None,
-                release_url: RELEASES_PAGE_URL.to_string(),
                 prerelease: false,
-                recommended_asset: None,
                 assets: Vec::new(),
                 checked_via: "no-release".to_string(),
                 proxy_used: list_proxy,
@@ -615,6 +669,70 @@ async fn check_for_updates_with_endpoints(
         format!("GitHub Releases 返回 HTTP {status}")
     } else {
         format!("GitHub Releases returned HTTP {status}")
+    })
+}
+
+async fn check_for_updates_with_endpoints(
+    current_version: &str,
+    os: &str,
+    arch: &str,
+    latest_api_url: &str,
+    list_api_url: &str,
+    web_redirect_url: &str,
+) -> Result<UpdateCheckResult, String> {
+    let fetched = fetch_github_release_with_endpoints(
+        current_version,
+        latest_api_url,
+        list_api_url,
+        web_redirect_url,
+        RELEASES_PAGE_URL,
+    )
+    .await?;
+
+    if fetched.checked_via == "no-release" || fetched.tag_name.trim().is_empty() {
+        return Ok(UpdateCheckResult {
+            current_version: current_version.to_string(),
+            latest_version: current_version.to_string(),
+            tag_name: format!("v{current_version}"),
+            has_update: false,
+            release_name: format!("FVM Orbit v{current_version}"),
+            release_notes: None,
+            published_at: None,
+            release_url: fetched.html_url,
+            prerelease: false,
+            recommended_asset: None,
+            assets: Vec::new(),
+            checked_via: "no-release".to_string(),
+            proxy_used: fetched.proxy_used,
+        });
+    }
+
+    let latest_version = normalize_version_str(&fetched.tag_name);
+    let has_update = is_newer_version(current_version, &latest_version);
+    let recommended_asset = if fetched.checked_via == "github-api" {
+        pick_recommended_asset(os, arch, &fetched.assets)
+    } else {
+        None
+    };
+    let release_name = fetched
+        .name
+        .filter(|n| !n.trim().is_empty())
+        .unwrap_or_else(|| format!("FVM Orbit v{latest_version}"));
+
+    Ok(UpdateCheckResult {
+        current_version: current_version.to_string(),
+        latest_version,
+        tag_name: fetched.tag_name,
+        has_update,
+        release_name,
+        release_notes: fetched.body,
+        published_at: fetched.published_at,
+        release_url: fetched.html_url,
+        prerelease: fetched.prerelease,
+        recommended_asset,
+        assets: fetched.assets,
+        checked_via: fetched.checked_via,
+        proxy_used: fetched.proxy_used,
     })
 }
 

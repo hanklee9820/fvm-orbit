@@ -658,7 +658,7 @@ pub async fn fetch_workspace_snapshot(extra_project_paths: Vec<String>) -> Resul
             .and_then(Value::as_str)
             .unwrap_or("unknown")
             .to_string(),
-        fvm_bin: resolve_fvm_binary().to_string(),
+        fvm_bin: resolve_fvm_binary(),
         fvm_dir: c
             .get("fvmDir")
             .and_then(Value::as_str)

@@ -9,13 +9,21 @@ use crate::fvm::runner::{
     fetch_releases, fetch_workspace_snapshot, run_doctor, run_spawn_matrix, stream_fvm_command,
     CancelRegistry,
 };
+use crate::fvm_cli_updater::{
+    check_for_fvm_cli_update as run_fvm_cli_update_check,
+    upgrade_fvm_cli as run_fvm_cli_upgrade, FvmCliUpdateCheckResult, FvmCliUpgradeEvent,
+    FvmCliUpgradeResult,
+};
 use crate::i18n::{current_language_state, set_language_preference, LanguageState};
 use crate::proxy::{
     detect_system_proxy as detect_sys_proxy, get_current_proxy_settings,
     test_proxy_connectivity as run_proxy_test, update_proxy_settings, ProxySettings,
     ProxyTestResult, SystemProxyInfo,
 };
-use crate::tray::{refresh_tray_language, update_tray_available_update, update_tray_state};
+use crate::tray::{
+    refresh_tray_language, update_tray_available_cli_update, update_tray_available_update,
+    update_tray_state,
+};
 use crate::updater::{
     check_for_updates as run_update_check, download_update_asset as run_update_download,
     get_app_version_info, open_downloaded_update as run_open_downloaded_update, AppVersionInfo,
@@ -199,4 +207,33 @@ pub fn cancel_update_download(request_id: String, state: State<'_, AppState>) ->
 #[tauri::command]
 pub fn open_downloaded_update(app: AppHandle, path: String) -> Result<(), String> {
     run_open_downloaded_update(&app, path)
+}
+
+#[tauri::command]
+pub async fn check_fvm_cli_update(app: AppHandle) -> Result<FvmCliUpdateCheckResult, String> {
+    let result = run_fvm_cli_update_check(&app).await?;
+    update_tray_available_cli_update(
+        &app,
+        if result.has_update {
+            Some(result.latest_version.as_str())
+        } else {
+            None
+        },
+    );
+    Ok(result)
+}
+
+#[tauri::command]
+pub async fn upgrade_fvm_cli(
+    app: AppHandle,
+    request_id: String,
+    on_event: Channel<FvmCliUpgradeEvent>,
+    state: State<'_, AppState>,
+) -> Result<FvmCliUpgradeResult, String> {
+    run_fvm_cli_upgrade(&app, request_id, on_event, state.cancel_registry.clone()).await
+}
+
+#[tauri::command]
+pub fn cancel_fvm_cli_upgrade(request_id: String, state: State<'_, AppState>) -> bool {
+    state.cancel_registry.cancel(&request_id)
 }

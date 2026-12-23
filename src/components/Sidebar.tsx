@@ -16,6 +16,7 @@ import {
   FALLBACK_APP_VERSION,
   formatBytes,
   hasVisibleAppUpdate,
+  hasVisibleFvmCliUpdate,
   useFvmStore,
 } from "../store/useFvmStore";
 import type { TabId } from "../types/fvm";
@@ -42,6 +43,8 @@ export function Sidebar() {
     appVersionInfo,
     updateResult,
     skippedUpdateVersion,
+    fvmCliUpdateResult,
+    skippedFvmCliVersion,
   } = useFvmStore();
   const [hoveredTip, setHoveredTip] = useState<HoveredTip | null>(null);
   const [globalPickerOpen, setGlobalPickerOpen] = useState(false);
@@ -138,6 +141,7 @@ export function Sidebar() {
 
   const gbBarPct = Math.min(100, (totalBytes / (15 * 1024 * 1024 * 1024)) * 100);
   const hasUpdate = hasVisibleAppUpdate(updateResult, skippedUpdateVersion);
+  const hasCliUpdate = hasVisibleFvmCliUpdate(fvmCliUpdateResult, skippedFvmCliVersion);
   const currentAppVersion =
     appVersionInfo?.version ?? updateResult?.currentVersion ?? FALLBACK_APP_VERSION;
 
@@ -374,7 +378,12 @@ export function Sidebar() {
                     current: currentAppVersion,
                     latest: updateResult.latestVersion,
                   })
-                : t("sidebar.versionCheckTooltip", { version: currentAppVersion })
+                : hasCliUpdate && fvmCliUpdateResult
+                  ? t("sidebar.versionCliUpdateTooltip", {
+                      appVersion: currentAppVersion,
+                      cliVersion: fvmCliUpdateResult.latestVersion,
+                    })
+                  : t("sidebar.versionCheckTooltip", { version: currentAppVersion })
             }
             className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md font-mono transition cursor-pointer shrink-0 ${
               hasUpdate && updateResult
@@ -388,7 +397,12 @@ export function Sidebar() {
                 <span>v{updateResult.latestVersion}</span>
               </>
             ) : (
-              <span>v{currentAppVersion}</span>
+              <>
+                {hasCliUpdate && (
+                  <span className="w-1.5 h-1.5 rounded-full bg-[var(--primary)] pulse-dot shrink-0" />
+                )}
+                <span>v{currentAppVersion}</span>
+              </>
             )}
           </button>
         </div>

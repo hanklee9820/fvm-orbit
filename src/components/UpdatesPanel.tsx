@@ -2,6 +2,7 @@ import {
   AlertCircle,
   ArrowUpCircle,
   CheckCircle2,
+  Copy,
   Download,
   ExternalLink,
   FolderOpen,
@@ -10,9 +11,11 @@ import {
   Loader2,
   PackageCheck,
   RefreshCw,
+  Square,
+  Terminal,
   X,
 } from "lucide-react";
-import type { ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { useI18n } from "../i18n/useI18n";
 import { openExternalUrl, revealPathInFinder } from "../services/fvmBridge";
 import {
@@ -24,6 +27,8 @@ import {
 
 const DEFAULT_REPO_URL = "https://github.com/hanklee9820/fvm-orbit";
 const DEFAULT_RELEASES_URL = "https://github.com/hanklee9820/fvm-orbit/releases";
+const FVM_CLI_RELEASES_URL = "https://github.com/btwld/fvm/releases";
+const FVM_INSTALL_DOCS_URL = "https://fvm.app/documentation/getting-started/installation";
 
 function formatPublishedDate(iso: string | null, locale: "zh" | "en"): string | null {
   if (!iso) return null;
@@ -148,15 +153,34 @@ export function UpdatesPanel() {
     updateError,
     updateCheckedAt,
     updateDownload,
+    skippedFvmCliVersion,
+    checkingFvmCliUpdate,
+    fvmCliUpdateResult,
+    fvmCliUpdateError,
+    fvmCliUpdateCheckedAt,
+    fvmCliUpgrade,
     setAutoCheckUpdates,
     skipUpdateVersion,
+    skipFvmCliVersion,
     checkForUpdates,
+    checkForFvmCliUpdate,
+    upgradeFvmCli,
+    cancelFvmCliUpgrade,
     downloadRecommendedUpdate,
     cancelUpdateDownload,
     openDownloadedInstaller,
     openAbout,
     setSettingsTab,
+    pushToast,
   } = useFvmStore();
+
+  const cliLogRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (fvmCliUpgrade.status === "upgrading" && cliLogRef.current) {
+      cliLogRef.current.scrollTop = cliLogRef.current.scrollHeight;
+    }
+  }, [fvmCliUpgrade.lines, fvmCliUpgrade.status]);
 
   const effectiveIcon = resolveEffectiveAppIcon(appIconStyle, theme);
   const currentVersion =
@@ -176,7 +200,45 @@ export function UpdatesPanel() {
       updateResult.latestVersion === skippedUpdateVersion
   );
 
+  const isSkippedCliLatest = Boolean(
+    fvmCliUpdateResult?.hasUpdate &&
+      skippedFvmCliVersion &&
+      fvmCliUpdateResult.latestVersion === skippedFvmCliVersion
+  );
+
   const publishedDate = formatPublishedDate(updateResult?.publishedAt ?? null, locale);
+  const cliPublishedDate = formatPublishedDate(fvmCliUpdateResult?.publishedAt ?? null, locale);
+  const anyChecking = checkingUpdates || checkingFvmCliUpdate;
+
+  const cliCurrentVersion =
+    fvmCliUpdateResult?.currentVersion ?? snapshot?.context.fvmVersion ?? null;
+  const cliBinPath = fvmCliUpdateResult?.fvmBin ?? snapshot?.context.fvmBin ?? null;
+  const cliReleasesUrl = fvmCliUpdateResult?.releaseUrl ?? FVM_CLI_RELEASES_URL;
+
+  const installMethodLabel = (() => {
+    if (!fvmCliUpdateResult) return null;
+    const m = fvmCliUpdateResult.installMethod;
+    const base =
+      m === "homebrew"
+        ? t("settings.updates.fvmCli.methodHomebrew")
+        : m === "pub_global"
+          ? t("settings.updates.fvmCli.methodPubGlobal")
+          : m === "scoop"
+            ? t("settings.updates.fvmCli.methodScoop")
+            : m === "choco"
+              ? t("settings.updates.fvmCli.methodChoco")
+              : m === "standalone"
+                ? t("settings.updates.fvmCli.methodStandalone")
+                : t("settings.updates.fvmCli.methodUnknown");
+    return fvmCliUpdateResult.installMethodDetail
+      ? `${base} · ${fvmCliUpdateResult.installMethodDetail}`
+      : base;
+  })();
+
+  const handleCopyCommand = (cmd: string) => {
+    void navigator.clipboard?.writeText(cmd);
+    pushToast(t("common.copied", { text: cmd }), "info");
+  };
 
   return (
     <div className="space-y-4">
@@ -239,16 +301,16 @@ export function UpdatesPanel() {
         <button
           type="button"
           onClick={() => void checkForUpdates({ manual: true })}
-          disabled={checkingUpdates}
+          disabled={anyChecking}
           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] hover:opacity-90 text-xs font-semibold transition cursor-pointer disabled:opacity-60 shrink-0 whitespace-nowrap"
         >
-          {checkingUpdates ? (
+          {anyChecking ? (
             <Loader2 className="w-3.5 h-3.5 animate-spin" />
           ) : (
             <RefreshCw className="w-3.5 h-3.5" />
           )}
           <span>
-            {checkingUpdates
+            {anyChecking
               ? t("settings.updates.checkingBtn")
               : t("settings.updates.checkNowBtn")}
           </span>
@@ -575,6 +637,471 @@ export function UpdatesPanel() {
           {t("settings.updates.idleHint")}
         </div>
       )}
+
+      {/* Divider */}
+      <div className="pt-1 border-t border-[var(--border)]/70" />
+
+      {/* FVM CLI Identity & Upgrade Section */}
+      <div className="space-y-3">
+        <div className="p-3.5 rounded-xl bg-[var(--background)] border border-[var(--border)] flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0 flex-1">
+            <span className="w-9 h-9 rounded-xl bg-[var(--secondary)] border border-[var(--border)] text-[var(--accent)] flex items-center justify-center shrink-0">
+              <Terminal className="w-4 h-4" />
+            </span>
+            <div className="min-w-0 space-y-1">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-sm font-semibold whitespace-nowrap">
+                  {t("settings.updates.fvmCli.heading")}
+                </span>
+                <span className="px-1.5 py-0.5 rounded-md bg-[var(--secondary)] text-[var(--secondary-foreground)] font-mono text-xs font-semibold whitespace-nowrap tabular-nums">
+                  {cliCurrentVersion
+                    ? `v${cliCurrentVersion}`
+                    : t("about.notDetected")}
+                </span>
+                {installMethodLabel && (
+                  <span className="px-2 py-0.5 rounded-full bg-[var(--card)] border border-[var(--border)] text-[var(--muted-foreground)] font-mono text-[11px] whitespace-nowrap">
+                    {installMethodLabel}
+                  </span>
+                )}
+              </div>
+              <div
+                className="text-[11px] font-mono text-[var(--muted-foreground)] truncate"
+                title={cliBinPath ?? undefined}
+              >
+                {cliBinPath
+                  ? fvmCliUpdateCheckedAt
+                    ? `${cliBinPath} · ${t("settings.updates.lastChecked", { time: fvmCliUpdateCheckedAt })}`
+                    : cliBinPath
+                  : fvmCliUpdateCheckedAt
+                    ? t("settings.updates.lastChecked", { time: fvmCliUpdateCheckedAt })
+                    : t("settings.updates.notCheckedYet")}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => void openExternalUrl(cliReleasesUrl)}
+              title={t("settings.updates.fvmCli.openGithubBtn")}
+              aria-label={t("settings.updates.fvmCli.openGithubBtn")}
+              className="p-1.5 rounded-lg bg-[var(--card)] border border-[var(--border)] hover:border-[var(--primary)]/60 text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition cursor-pointer"
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => void checkForFvmCliUpdate({ manual: true })}
+              disabled={checkingFvmCliUpdate || fvmCliUpgrade.status === "upgrading"}
+              title={t("settings.updates.checkNowBtn")}
+              aria-label={t("settings.updates.checkNowBtn")}
+              className="p-1.5 rounded-lg bg-[var(--secondary)] text-[var(--secondary-foreground)] hover:opacity-90 transition cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${checkingFvmCliUpdate ? "animate-spin" : ""}`} />
+            </button>
+          </div>
+        </div>
+
+        {/* FVM CLI Status Panel */}
+        {checkingFvmCliUpdate ? (
+          <div className="p-4 rounded-xl bg-[var(--background)] border border-[var(--border)] flex items-center gap-3 text-xs text-[var(--muted-foreground)]">
+            <Loader2 className="w-4 h-4 animate-spin text-[var(--primary)] shrink-0" />
+            <span>{t("settings.updates.fvmCli.checking")}</span>
+          </div>
+        ) : fvmCliUpdateError ? (
+          <div className="p-4 rounded-xl bg-[var(--error)]/10 border border-[var(--error)]/35 space-y-3 text-xs">
+            <div className="flex items-start gap-2.5">
+              <AlertCircle className="w-4 h-4 text-[var(--error)] shrink-0 mt-0.5" />
+              <div className="space-y-1 min-w-0">
+                <div className="font-semibold text-[var(--error)]">
+                  {t("settings.updates.fvmCli.errorTitle")}
+                </div>
+                <p className="text-[var(--foreground)]/85 break-words font-mono text-[11px]">
+                  {fvmCliUpdateError}
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 pt-0.5">
+              <button
+                type="button"
+                onClick={() => void checkForFvmCliUpdate({ manual: true })}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--error)] text-white font-medium hover:opacity-90 transition cursor-pointer"
+              >
+                <RefreshCw className="w-3 h-3" />
+                <span>{t("settings.updates.retryBtn")}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setSettingsTab("proxy")}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--card)] border border-[var(--border)] text-[var(--foreground)] hover:border-[var(--primary)] font-medium transition cursor-pointer"
+              >
+                <Globe className="w-3 h-3" />
+                <span>{t("settings.updates.openProxyBtn")}</span>
+              </button>
+            </div>
+          </div>
+        ) : fvmCliUpdateResult && !fvmCliUpdateResult.currentVersion ? (
+          <div className="p-4 rounded-xl bg-[var(--warning)]/10 border border-[var(--warning)]/35 space-y-2.5 text-xs">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-2.5 min-w-0">
+                <AlertCircle className="w-4 h-4 text-[var(--warning)] shrink-0 mt-0.5" />
+                <div className="space-y-0.5 min-w-0">
+                  <div className="font-semibold text-[var(--warning)]">
+                    {t("settings.updates.fvmCli.notDetected")}
+                  </div>
+                  <p className="text-[var(--foreground)]/85 leading-relaxed">
+                    {t("settings.updates.fvmCli.notDetectedDesc", {
+                      latest: fvmCliUpdateResult.latestVersion,
+                    })}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => void openExternalUrl(FVM_INSTALL_DOCS_URL)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--card)] border border-[var(--border)] hover:border-[var(--primary)] text-[var(--foreground)] font-medium transition cursor-pointer shrink-0"
+              >
+                <span>{t("settings.updates.fvmCli.installDocsBtn")}</span>
+                <ExternalLink className="w-3 h-3" />
+              </button>
+            </div>
+          </div>
+        ) : fvmCliUpdateResult?.hasUpdate ? (
+          <div className="p-4 rounded-xl bg-[var(--primary)]/8 border border-[var(--primary)]/45 space-y-3.5 text-xs">
+            {/* New CLI Version Header */}
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div className="flex items-start gap-2.5 min-w-0">
+                <ArrowUpCircle className="w-4 h-4 text-[var(--primary)] shrink-0 mt-0.5" />
+                <div className="space-y-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-semibold text-[var(--foreground)]">
+                      {t("settings.updates.fvmCli.newVersionTitle", {
+                        version: fvmCliUpdateResult.latestVersion,
+                      })}
+                    </span>
+                    {fvmCliUpdateResult.currentVersion && (
+                      <span className="px-2 py-0.5 rounded-md bg-[var(--primary)] text-[var(--primary-foreground)] font-mono text-[11px] font-semibold">
+                        {t("settings.updates.versionDelta", {
+                          current: fvmCliUpdateResult.currentVersion,
+                          latest: fvmCliUpdateResult.latestVersion,
+                        })}
+                      </span>
+                    )}
+                    {fvmCliUpdateResult.prerelease && (
+                      <span className="px-2 py-0.5 rounded-md bg-[var(--warning)]/15 text-[var(--warning)] text-[11px] font-medium">
+                        {t("settings.updates.prereleaseBadge")}
+                      </span>
+                    )}
+                  </div>
+                  {cliPublishedDate && (
+                    <div className="text-[var(--muted-foreground)]">
+                      {t("settings.updates.publishedAt", { date: cliPublishedDate })}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {isSkippedCliLatest && (
+              <div className="px-3 py-2 rounded-lg bg-[var(--warning)]/12 border border-[var(--warning)]/35 text-[var(--warning)] flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  {t("settings.updates.fvmCli.skippedNotice", {
+                    version: fvmCliUpdateResult.latestVersion,
+                  })}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => skipFvmCliVersion(null)}
+                  className="underline font-semibold cursor-pointer shrink-0"
+                >
+                  {t("settings.updates.unskipBtn")}
+                </button>
+              </div>
+            )}
+
+            {/* CLI Release Notes */}
+            <div className="space-y-1.5">
+              <div className="font-medium text-[var(--muted-foreground)]">
+                {t("settings.updates.releaseNotesHeading")}
+              </div>
+              <div className="p-3 rounded-xl bg-[var(--card)] border border-[var(--border)] max-h-36 overflow-y-auto scroll-thin">
+                {fvmCliUpdateResult.releaseNotes ? (
+                  <ReleaseNotesBlock notes={fvmCliUpdateResult.releaseNotes} />
+                ) : (
+                  <p className="text-[var(--muted-foreground)]">
+                    {t("settings.updates.noReleaseNotes")}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            {/* Upgrade Command & Live Execution Card */}
+            <div className="p-3 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="space-y-0.5 min-w-0">
+                  <div className="text-[11px] text-[var(--muted-foreground)]">
+                    {t("settings.updates.fvmCli.upgradeMethodLabel")}
+                  </div>
+                  <div className="font-medium text-[var(--foreground)]">
+                    {installMethodLabel}
+                  </div>
+                </div>
+              </div>
+
+              {fvmCliUpdateResult.upgradeCommand && (
+                <div className="space-y-1">
+                  <div className="text-[11px] text-[var(--muted-foreground)]">
+                    {t("settings.updates.fvmCli.commandLabel")}
+                  </div>
+                  <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[var(--background)] border border-[var(--border)] font-mono text-[11px]">
+                    <span className="text-[var(--code-foreground)] truncate select-text">
+                      $ {fvmCliUpdateResult.upgradeCommand}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleCopyCommand(fvmCliUpdateResult.upgradeCommand!)}
+                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[var(--secondary)] text-[var(--secondary-foreground)] hover:opacity-90 shrink-0 cursor-pointer"
+                    >
+                      <Copy className="w-3 h-3" />
+                      <span>{t("common.copy")}</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {fvmCliUpgrade.status === "upgrading" ? (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-[var(--primary)] font-medium">
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                      <span>{t("settings.updates.fvmCli.upgradingLabel")}</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void cancelFvmCliUpgrade()}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--error)]/15 text-[var(--error)] border border-[var(--error)]/40 hover:opacity-90 font-medium cursor-pointer"
+                    >
+                      <Square className="w-2.5 h-2.5 fill-current" />
+                      <span>{t("settings.updates.fvmCli.cancelUpgradeBtn")}</span>
+                    </button>
+                  </div>
+                  <div
+                    ref={cliLogRef}
+                    className="p-2.5 rounded-lg bg-[var(--background)] border border-[var(--border)] max-h-36 overflow-y-auto scroll-thin font-mono text-[11px] text-[var(--muted-foreground)] whitespace-pre-wrap break-all space-y-0.5 select-text"
+                  >
+                    {fvmCliUpgrade.lines.length > 0 ? (
+                      fvmCliUpgrade.lines.map((line, i) => <div key={i}>{line}</div>)
+                    ) : (
+                      <div className="opacity-75">$ {fvmCliUpgrade.command}</div>
+                    )}
+                  </div>
+                </div>
+              ) : fvmCliUpgrade.status === "unchanged" ? (
+                <div className="space-y-2">
+                  <div className="p-2.5 rounded-lg bg-[var(--warning)]/12 border border-[var(--warning)]/35 space-y-1 text-[var(--warning)]">
+                    <div className="font-semibold">
+                      {t("settings.updates.fvmCli.unchangedTitle", {
+                        version:
+                          fvmCliUpgrade.currentVersion ??
+                          fvmCliUpdateResult.currentVersion ??
+                          "?",
+                      })}
+                    </div>
+                    <p className="text-[var(--foreground)]/85 leading-relaxed">
+                      {t("settings.updates.fvmCli.unchangedDesc", {
+                        latest: fvmCliUpdateResult.latestVersion,
+                      })}
+                    </p>
+                  </div>
+                  {fvmCliUpgrade.lines.length > 0 && (
+                    <details className="text-[11px]">
+                      <summary className="cursor-pointer text-[var(--muted-foreground)] hover:text-[var(--foreground)] select-none">
+                        {t("settings.updates.fvmCli.viewLogsLabel")}
+                      </summary>
+                      <div className="mt-1.5 p-2.5 rounded-lg bg-[var(--background)] border border-[var(--border)] max-h-36 overflow-y-auto scroll-thin font-mono text-[var(--muted-foreground)] whitespace-pre-wrap break-all space-y-0.5 select-text">
+                        {fvmCliUpgrade.lines.map((line, i) => (
+                          <div key={i}>{line}</div>
+                        ))}
+                      </div>
+                    </details>
+                  )}
+                  {fvmCliUpdateResult.canUpgrade && (
+                    <button
+                      type="button"
+                      onClick={() => void upgradeFvmCli()}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] hover:opacity-90 font-semibold transition cursor-pointer"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>{t("settings.updates.fvmCli.retryUpgradeBtn")}</span>
+                    </button>
+                  )}
+                </div>
+              ) : fvmCliUpgrade.status === "error" ? (
+                <div className="space-y-2">
+                  <div className="p-2.5 rounded-lg bg-[var(--error)]/10 border border-[var(--error)]/35 space-y-1">
+                    <div className="font-semibold text-[var(--error)]">
+                      {t("settings.updates.fvmCli.upgradeErrorTitle")}
+                    </div>
+                    {fvmCliUpgrade.error && (
+                      <div className="font-mono text-[11px] text-[var(--foreground)]/85 break-words">
+                        {fvmCliUpgrade.error}
+                      </div>
+                    )}
+                  </div>
+                  {fvmCliUpgrade.lines.length > 0 && (
+                    <details className="text-[11px]">
+                      <summary className="cursor-pointer text-[var(--muted-foreground)] hover:text-[var(--foreground)] select-none">
+                        {t("settings.updates.fvmCli.viewLogsLabel")}
+                      </summary>
+                      <div className="mt-1.5 p-2.5 rounded-lg bg-[var(--background)] border border-[var(--border)] max-h-36 overflow-y-auto scroll-thin font-mono text-[var(--muted-foreground)] whitespace-pre-wrap break-all space-y-0.5 select-text">
+                        {fvmCliUpgrade.lines.map((line, i) => (
+                          <div key={i}>{line}</div>
+                        ))}
+                      </div>
+                    </details>
+                  )}
+                  {fvmCliUpdateResult.canUpgrade && (
+                    <button
+                      type="button"
+                      onClick={() => void upgradeFvmCli()}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] hover:opacity-90 font-semibold transition cursor-pointer"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>{t("settings.updates.fvmCli.retryUpgradeBtn")}</span>
+                    </button>
+                  )}
+                </div>
+              ) : fvmCliUpdateResult.canUpgrade ? (
+                <button
+                  type="button"
+                  onClick={() => void upgradeFvmCli()}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] hover:opacity-90 font-semibold transition cursor-pointer"
+                >
+                  <ArrowUpCircle className="w-3.5 h-3.5" />
+                  <span>
+                    {t("settings.updates.fvmCli.upgradeBtn", {
+                      version: fvmCliUpdateResult.latestVersion,
+                    })}
+                  </span>
+                </button>
+              ) : (
+                <div className="space-y-2">
+                  <p className="text-[var(--muted-foreground)] leading-relaxed">
+                    {t("settings.updates.fvmCli.unsupportedHint")}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => void openExternalUrl(FVM_INSTALL_DOCS_URL)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--secondary)] text-[var(--secondary-foreground)] hover:opacity-90 font-medium transition cursor-pointer"
+                  >
+                    <span>{t("settings.updates.fvmCli.installDocsBtn")}</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Footer Action Row */}
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void openExternalUrl(cliReleasesUrl)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--card)] border border-[var(--border)] hover:border-[var(--primary)] text-[var(--foreground)] font-medium transition cursor-pointer"
+                >
+                  <span>{t("settings.updates.fvmCli.openGithubBtn")}</span>
+                  <ExternalLink className="w-3 h-3" />
+                </button>
+                {!isSkippedCliLatest && (
+                  <button
+                    type="button"
+                    onClick={() => skipFvmCliVersion(fvmCliUpdateResult.latestVersion)}
+                    className="px-2.5 py-1.5 rounded-lg text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:bg-[var(--card)] transition cursor-pointer"
+                  >
+                    {t("settings.updates.skipVersionBtn")}
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Route / Fallback Metadata */}
+            <div className="pt-2 border-t border-[var(--border)]/60 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--muted-foreground)]">
+              <span>
+                {fvmCliUpdateResult.proxyUsed
+                  ? t("settings.updates.viaProxyNote", { proxy: fvmCliUpdateResult.proxyUsed })
+                  : t("settings.updates.viaDirectNote")}
+              </span>
+              {fvmCliUpdateResult.checkedVia === "github-redirect" && (
+                <span>{t("settings.updates.redirectFallbackNote")}</span>
+              )}
+            </div>
+          </div>
+        ) : fvmCliUpdateResult ? (
+          <div className="p-4 rounded-xl bg-[var(--success)]/10 border border-[var(--success)]/35 space-y-2.5 text-xs">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-2.5 min-w-0">
+                <CheckCircle2 className="w-4 h-4 text-[var(--success)] shrink-0 mt-0.5" />
+                <div className="space-y-0.5 min-w-0">
+                  <div className="font-semibold text-[var(--success)]">
+                    {fvmCliUpgrade.status === "upgraded"
+                      ? t("settings.updates.fvmCli.upgradedTitle", {
+                          version:
+                            fvmCliUpgrade.currentVersion ??
+                            fvmCliUpdateResult.currentVersion ??
+                            fvmCliUpdateResult.latestVersion,
+                        })
+                      : t("settings.updates.fvmCli.upToDateTitle")}
+                  </div>
+                  <p className="text-[var(--foreground)]/85 leading-relaxed">
+                    {fvmCliUpgrade.status === "upgraded"
+                      ? t("settings.updates.fvmCli.upgradedDesc", {
+                          sec: ((fvmCliUpgrade.durationMs ?? 0) / 1000).toFixed(1),
+                        })
+                      : t("settings.updates.fvmCli.upToDateDesc", {
+                          version:
+                            fvmCliUpdateResult.currentVersion ?? fvmCliUpdateResult.latestVersion,
+                        })}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => void openExternalUrl(cliReleasesUrl)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--card)] border border-[var(--border)] hover:border-[var(--primary)] text-[var(--foreground)] font-medium transition cursor-pointer shrink-0"
+              >
+                <span>{t("settings.updates.fvmCli.openGithubBtn")}</span>
+                <ExternalLink className="w-3 h-3" />
+              </button>
+            </div>
+            {fvmCliUpgrade.status === "upgraded" && fvmCliUpgrade.lines.length > 0 && (
+              <details className="text-[11px]">
+                <summary className="cursor-pointer text-[var(--muted-foreground)] hover:text-[var(--foreground)] select-none">
+                  {t("settings.updates.fvmCli.viewLogsLabel")}
+                </summary>
+                <div className="mt-1.5 p-2.5 rounded-lg bg-[var(--background)] border border-[var(--border)] max-h-36 overflow-y-auto scroll-thin font-mono text-[var(--muted-foreground)] whitespace-pre-wrap break-all space-y-0.5 select-text">
+                  {fvmCliUpgrade.lines.map((line, i) => (
+                    <div key={i}>{line}</div>
+                  ))}
+                </div>
+              </details>
+            )}
+            <div className="pt-2 border-t border-[var(--border)]/60 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--muted-foreground)]">
+              <span>
+                {fvmCliUpdateResult.proxyUsed
+                  ? t("settings.updates.viaProxyNote", { proxy: fvmCliUpdateResult.proxyUsed })
+                  : t("settings.updates.viaDirectNote")}
+              </span>
+              {cliPublishedDate && (
+                <span>{t("settings.updates.publishedAt", { date: cliPublishedDate })}</span>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="p-4 rounded-xl bg-[var(--background)] border border-[var(--border)] text-xs text-[var(--muted-foreground)] leading-relaxed">
+            {t("settings.updates.fvmCli.idleHint")}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

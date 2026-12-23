@@ -4,9 +4,11 @@ import { applyLocaleToDocument, resolveLocale, translate } from "../i18n";
 import {
   applyNativeAppIcon,
   applyZshrcPathFix,
+  cancelFvmCliUpgrade as cancelFvmCliUpgradeBridge,
   cancelFvmRequest,
   cancelUpdateDownload as cancelUpdateDownloadBridge,
   checkForAppUpdates,
+  checkForFvmCliUpdate as checkForFvmCliUpdateBridge,
   detectSystemProxy,
   downloadUpdateAsset,
   executeSpawnMatrix,
@@ -22,12 +24,15 @@ import {
   saveAppLanguage,
   saveProxySettings,
   streamFvmCommand,
+  upgradeFvmCli as upgradeFvmCliBridge,
 } from "../services/fvmBridge";
 import type {
   AppIconStyle,
   AppVersionInfo,
   CliLogEntry,
   DoctorOutput,
+  FvmCliUpdateCheckResult,
+  FvmCliUpgradeState,
   LanguagePreference,
   Locale,
   ProxySettings,
@@ -51,6 +56,7 @@ const PROXY_SETTINGS_KEY = "fvm_orbit_proxy_settings";
 const LANGUAGE_KEY = "fvm_orbit_language";
 const AUTO_CHECK_UPDATES_KEY = "fvm_orbit_auto_check_updates";
 const SKIPPED_UPDATE_VERSION_KEY = "fvm_orbit_skipped_update_version";
+const SKIPPED_FVM_CLI_VERSION_KEY = "fvm_orbit_skipped_fvm_cli_version";
 
 const INITIAL_UPDATE_DOWNLOAD: UpdateDownloadState = {
   status: "idle",
@@ -60,6 +66,18 @@ const INITIAL_UPDATE_DOWNLOAD: UpdateDownloadState = {
   totalBytes: 0,
   percent: null,
   savedPath: null,
+  error: null,
+};
+
+const INITIAL_FVM_CLI_UPGRADE: FvmCliUpgradeState = {
+  status: "idle",
+  requestId: null,
+  command: null,
+  previousVersion: null,
+  currentVersion: null,
+  durationMs: null,
+  exitCode: null,
+  lines: [],
   error: null,
 };
 
@@ -104,6 +122,27 @@ function saveSkippedUpdateVersion(version: string | null) {
   }
 }
 
+function loadSkippedFvmCliVersion(): string | null {
+  try {
+    const raw = localStorage.getItem(SKIPPED_FVM_CLI_VERSION_KEY);
+    return raw && raw.trim() ? raw.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveSkippedFvmCliVersion(version: string | null) {
+  try {
+    if (version && version.trim()) {
+      localStorage.setItem(SKIPPED_FVM_CLI_VERSION_KEY, version.trim());
+    } else {
+      localStorage.removeItem(SKIPPED_FVM_CLI_VERSION_KEY);
+    }
+  } catch {
+    // ignore
+  }
+}
+
 export const FALLBACK_APP_VERSION: string =
   typeof __APP_VERSION__ === "string" && __APP_VERSION__.trim() ? __APP_VERSION__ : "0.1.1";
 
@@ -112,6 +151,25 @@ export function hasVisibleAppUpdate(
   skippedVersion: string | null
 ): boolean {
   return Boolean(result?.hasUpdate && result.latestVersion !== skippedVersion);
+}
+
+export function hasVisibleFvmCliUpdate(
+  result: FvmCliUpdateCheckResult | null,
+  skippedVersion: string | null
+): boolean {
+  return Boolean(result?.hasUpdate && result.latestVersion !== skippedVersion);
+}
+
+export function hasAnyVisibleUpdate(
+  appResult: UpdateCheckResult | null,
+  skippedApp: string | null,
+  cliResult: FvmCliUpdateCheckResult | null,
+  skippedCli: string | null
+): boolean {
+  return (
+    hasVisibleAppUpdate(appResult, skippedApp) ||
+    hasVisibleFvmCliUpdate(cliResult, skippedCli)
+  );
 }
 
 function loadLanguagePreference(): LanguagePreference {
@@ -377,6 +435,12 @@ interface FvmStoreState {
   updateError: string | null;
   updateCheckedAt: string | null;
   updateDownload: UpdateDownloadState;
+  skippedFvmCliVersion: string | null;
+  checkingFvmCliUpdate: boolean;
+  fvmCliUpdateResult: FvmCliUpdateCheckResult | null;
+  fvmCliUpdateError: string | null;
+  fvmCliUpdateCheckedAt: string | null;
+  fvmCliUpgrade: FvmCliUpgradeState;
   toasts: ToastItem[];
 
   setActiveTab: (tab: TabId) => void;
@@ -448,10 +512,17 @@ interface FvmStoreState {
 
   setAutoCheckUpdates: (enabled: boolean) => void;
   skipUpdateVersion: (version: string | null) => void;
+  skipFvmCliVersion: (version: string | null) => void;
   checkForUpdates: (options?: {
     manual?: boolean;
     openModal?: boolean;
   }) => Promise<UpdateCheckResult | null>;
+  checkForFvmCliUpdate: (options?: {
+    manual?: boolean;
+    silentToast?: boolean;
+  }) => Promise<FvmCliUpdateCheckResult | null>;
+  upgradeFvmCli: () => Promise<void>;
+  cancelFvmCliUpgrade: () => Promise<void>;
   downloadRecommendedUpdate: () => Promise<void>;
   cancelUpdateDownload: () => Promise<void>;
   openDownloadedInstaller: () => Promise<void>;
@@ -519,6 +590,12 @@ export const useFvmStore = create<FvmStoreState>((set, get) => ({
   updateError: null,
   updateCheckedAt: null,
   updateDownload: INITIAL_UPDATE_DOWNLOAD,
+  skippedFvmCliVersion: loadSkippedFvmCliVersion(),
+  checkingFvmCliUpdate: false,
+  fvmCliUpdateResult: null,
+  fvmCliUpdateError: null,
+  fvmCliUpdateCheckedAt: null,
+  fvmCliUpgrade: INITIAL_FVM_CLI_UPGRADE,
   toasts: [],
 
   setActiveTab: (tab) => set({ activeTab: tab }),
@@ -1290,6 +1367,82 @@ export const useFvmStore = create<FvmStoreState>((set, get) => ({
     }
   },
 
+  skipFvmCliVersion: (version) => {
+    saveSkippedFvmCliVersion(version);
+    set({ skippedFvmCliVersion: version });
+    if (version) {
+      get().pushToast(
+        translate(get().resolvedLocale, "toast.fvmCliUpdateSkipped", { version }),
+        "info"
+      );
+    }
+  },
+
+  checkForFvmCliUpdate: async (options = {}) => {
+    const { manual = true, silentToast = false } = options;
+    if (!isTauriRuntime()) return null;
+    if (get().checkingFvmCliUpdate) return get().fvmCliUpdateResult;
+
+    set({
+      checkingFvmCliUpdate: true,
+      ...(manual ? { fvmCliUpdateError: null } : {}),
+    });
+
+    try {
+      const result = await checkForFvmCliUpdateBridge();
+      const prevVersion = get().fvmCliUpdateResult?.latestVersion;
+      const versionChanged = prevVersion && prevVersion !== result.latestVersion;
+
+      set((s) => ({
+        fvmCliUpdateResult: result,
+        fvmCliUpdateCheckedAt: nowTime(),
+        checkingFvmCliUpdate: false,
+        fvmCliUpdateError: null,
+        fvmCliUpgrade:
+          versionChanged && s.fvmCliUpgrade.status !== "upgrading"
+            ? INITIAL_FVM_CLI_UPGRADE
+            : s.fvmCliUpgrade,
+      }));
+
+      if (!silentToast) {
+        const locale = get().resolvedLocale;
+        if (result.hasUpdate) {
+          const isSkipped = result.latestVersion === get().skippedFvmCliVersion;
+          if (manual || !isSkipped) {
+            get().pushToast(
+              translate(locale, "toast.fvmCliUpdateAvailable", {
+                version: result.latestVersion,
+              }),
+              "info"
+            );
+          }
+        } else if (manual && result.currentVersion) {
+          get().pushToast(
+            translate(locale, "toast.fvmCliUpToDate", {
+              version: result.currentVersion,
+            }),
+            "success"
+          );
+        }
+      }
+
+      return result;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      set({
+        checkingFvmCliUpdate: false,
+        ...(manual ? { fvmCliUpdateError: msg } : {}),
+      });
+      if (manual && !silentToast) {
+        get().pushToast(
+          translate(get().resolvedLocale, "toast.fvmCliCheckFailed", { err: msg }),
+          "error"
+        );
+      }
+      return null;
+    }
+  },
+
   checkForUpdates: async (options = {}) => {
     const { manual = true, openModal = false } = options;
     if (openModal) {
@@ -1303,8 +1456,7 @@ export const useFvmStore = create<FvmStoreState>((set, get) => ({
       ...(manual ? { updateError: null } : {}),
     });
 
-    try {
-      const result = await checkForAppUpdates();
+    const appCheckPromise = checkForAppUpdates().then((result) => {
       const prevVersion = get().updateResult?.latestVersion;
       const versionChanged = prevVersion && prevVersion !== result.latestVersion;
 
@@ -1318,37 +1470,342 @@ export const useFvmStore = create<FvmStoreState>((set, get) => ({
             ? INITIAL_UPDATE_DOWNLOAD
             : s.updateDownload,
       }));
-
-      const locale = get().resolvedLocale;
-      if (result.hasUpdate) {
-        const isSkipped = result.latestVersion === get().skippedUpdateVersion;
-        if (manual || !isSkipped) {
-          get().pushToast(
-            translate(locale, "toast.updateAvailable", { version: result.latestVersion }),
-            "info"
-          );
-        }
-      } else if (manual) {
-        get().pushToast(
-          translate(locale, "toast.updateUpToDate", { version: result.currentVersion }),
-          "success"
-        );
-      }
-
       return result;
-    } catch (err) {
+    }).catch((err: unknown) => {
       const msg = err instanceof Error ? err.message : String(err);
       set({
         checkingUpdates: false,
         ...(manual ? { updateError: msg } : {}),
       });
-      if (manual) {
+      throw new Error(msg);
+    });
+
+    const cliCheckPromise = get().checkForFvmCliUpdate({ manual, silentToast: true });
+
+    const [appSettled, cliSettled] = await Promise.allSettled([
+      appCheckPromise,
+      cliCheckPromise,
+    ]);
+
+    const appResult = appSettled.status === "fulfilled" ? appSettled.value : null;
+    const appErr =
+      appSettled.status === "rejected"
+        ? appSettled.reason instanceof Error
+          ? appSettled.reason.message
+          : String(appSettled.reason)
+        : null;
+    const cliResult = cliSettled.status === "fulfilled" ? cliSettled.value : null;
+    const cliErr = manual ? get().fvmCliUpdateError : null;
+
+    const locale = get().resolvedLocale;
+    const appHasNew = Boolean(appResult?.hasUpdate);
+    const cliHasNew = Boolean(cliResult?.hasUpdate);
+    const appVisibleNew = Boolean(
+      appResult?.hasUpdate && appResult.latestVersion !== get().skippedUpdateVersion
+    );
+    const cliVisibleNew = Boolean(
+      cliResult?.hasUpdate && cliResult.latestVersion !== get().skippedFvmCliVersion
+    );
+
+    if (manual) {
+      if (appHasNew && cliHasNew && appResult && cliResult) {
         get().pushToast(
-          translate(get().resolvedLocale, "toast.updateCheckFailed", { err: msg }),
+          translate(locale, "toast.updatesBothAvailable", {
+            appVersion: appResult.latestVersion,
+            cliVersion: cliResult.latestVersion,
+          }),
+          "info"
+        );
+      } else if (appHasNew && appResult) {
+        get().pushToast(
+          translate(locale, "toast.updateAvailable", { version: appResult.latestVersion }),
+          "info"
+        );
+      } else if (cliHasNew && cliResult) {
+        get().pushToast(
+          translate(locale, "toast.fvmCliUpdateAvailable", {
+            version: cliResult.latestVersion,
+          }),
+          "info"
+        );
+      } else if (appResult && cliResult) {
+        get().pushToast(
+          translate(locale, "toast.updateAllUpToDate", {
+            appVersion: appResult.currentVersion,
+            cliVersion: cliResult.currentVersion ?? cliResult.latestVersion,
+          }),
+          "success"
+        );
+      } else if (appErr && !cliResult) {
+        get().pushToast(
+          translate(locale, "toast.updateCheckFailed", { err: appErr }),
+          "error"
+        );
+      } else if (appErr) {
+        get().pushToast(
+          translate(locale, "toast.updateCheckFailed", { err: appErr }),
+          "error"
+        );
+      } else if (cliErr) {
+        get().pushToast(
+          translate(locale, "toast.fvmCliCheckFailed", { err: cliErr }),
+          "warning"
+        );
+      } else if (appResult) {
+        get().pushToast(
+          translate(locale, "toast.updateUpToDate", { version: appResult.currentVersion }),
+          "success"
+        );
+      }
+    } else {
+      if (appVisibleNew && cliVisibleNew && appResult && cliResult) {
+        get().pushToast(
+          translate(locale, "toast.updatesBothAvailable", {
+            appVersion: appResult.latestVersion,
+            cliVersion: cliResult.latestVersion,
+          }),
+          "info"
+        );
+      } else if (appVisibleNew && appResult) {
+        get().pushToast(
+          translate(locale, "toast.updateAvailable", { version: appResult.latestVersion }),
+          "info"
+        );
+      } else if (cliVisibleNew && cliResult) {
+        get().pushToast(
+          translate(locale, "toast.fvmCliUpdateAvailable", {
+            version: cliResult.latestVersion,
+          }),
+          "info"
+        );
+      }
+    }
+
+    return appResult;
+  },
+
+  upgradeFvmCli: async () => {
+    if (!isTauriRuntime()) return;
+    if (get().fvmCliUpgrade.status === "upgrading") return;
+    const cliResult = get().fvmCliUpdateResult;
+    if (!cliResult?.canUpgrade) return;
+
+    const requestId = genId("fvmcli");
+    const cmdLabel = cliResult.upgradeCommand ?? "fvm upgrade";
+    const entry: CliLogEntry = {
+      id: requestId,
+      time: nowTime(),
+      cmd: cmdLabel,
+      status: "RUNNING",
+      lines: [],
+    };
+
+    set((s) => ({
+      activeRequestIds: [...s.activeRequestIds, requestId],
+      logs: [entry, ...s.logs].slice(0, 60),
+      fvmCliUpgrade: {
+        status: "upgrading",
+        requestId,
+        command: cmdLabel,
+        previousVersion: cliResult.currentVersion,
+        currentVersion: null,
+        durationMs: null,
+        exitCode: null,
+        lines: [],
+        error: null,
+      },
+    }));
+
+    try {
+      const res = await upgradeFvmCliBridge(requestId, (evt) => {
+        set((s) => {
+          const nextLogs: CliLogEntry[] = s.logs.map((l): CliLogEntry => {
+            if (l.id !== requestId) return l;
+            if (evt.kind === "stdout" || evt.kind === "stderr") {
+              const nextLines = evt.line !== null ? [...l.lines, evt.line].slice(-300) : l.lines;
+              return { ...l, lines: nextLines };
+            }
+            if (evt.kind === "finished") {
+              return {
+                ...l,
+                status: evt.exitCode === 0 ? "OK" : "ERR",
+                exitCode: evt.exitCode,
+                durationMs: evt.durationMs,
+              };
+            }
+            if (evt.kind === "cancelled") {
+              return {
+                ...l,
+                status: "CANCELLED",
+                exitCode: evt.exitCode,
+                durationMs: evt.durationMs,
+                lines: [...l.lines, translate(get().resolvedLocale, "console.cancelledByUser")],
+              };
+            }
+            if (evt.kind === "error") {
+              return {
+                ...l,
+                status: "ERR",
+                exitCode: -1,
+                lines: evt.line ? [...l.lines, evt.line] : l.lines,
+              };
+            }
+            return l;
+          });
+
+          if (s.fvmCliUpgrade.requestId !== requestId) {
+            return { logs: nextLogs };
+          }
+
+          if (evt.kind === "started") {
+            return {
+              logs: nextLogs,
+              fvmCliUpgrade: {
+                ...s.fvmCliUpgrade,
+                command: evt.command ?? s.fvmCliUpgrade.command,
+                previousVersion: evt.previousVersion ?? s.fvmCliUpgrade.previousVersion,
+              },
+            };
+          }
+          if (evt.kind === "stdout" || evt.kind === "stderr") {
+            const nextLines =
+              evt.line !== null
+                ? [...s.fvmCliUpgrade.lines, evt.line].slice(-200)
+                : s.fvmCliUpgrade.lines;
+            return {
+              logs: nextLogs,
+              fvmCliUpgrade: { ...s.fvmCliUpgrade, lines: nextLines },
+            };
+          }
+          if (evt.kind === "error") {
+            return {
+              logs: nextLogs,
+              fvmCliUpgrade: {
+                ...s.fvmCliUpgrade,
+                error: evt.line ?? s.fvmCliUpgrade.error,
+              },
+            };
+          }
+          return { logs: nextLogs };
+        });
+      });
+
+      set((s) => ({
+        activeRequestIds: s.activeRequestIds.filter((id) => id !== requestId),
+      }));
+
+      const locale = get().resolvedLocale;
+      if (res.cancelled) {
+        set({ fvmCliUpgrade: INITIAL_FVM_CLI_UPGRADE });
+        get().pushToast(translate(locale, "toast.fvmCliUpgradeCancelled"), "warning");
+        return;
+      }
+
+      if (res.exitCode === 0 && res.upgraded) {
+        const newVer = res.currentVersion ?? cliResult.latestVersion;
+        set((s) => ({
+          fvmCliUpgrade: {
+            ...s.fvmCliUpgrade,
+            status: "upgraded",
+            requestId: null,
+            command: res.command,
+            previousVersion: res.previousVersion,
+            currentVersion: res.currentVersion,
+            durationMs: res.durationMs,
+            exitCode: res.exitCode,
+            error: null,
+          },
+          skippedFvmCliVersion:
+            s.skippedFvmCliVersion === cliResult.latestVersion ||
+            s.skippedFvmCliVersion === res.currentVersion
+              ? null
+              : s.skippedFvmCliVersion,
+        }));
+        if (
+          get().skippedFvmCliVersion === null &&
+          loadSkippedFvmCliVersion() !== null
+        ) {
+          saveSkippedFvmCliVersion(null);
+        }
+        get().pushToast(
+          translate(locale, "toast.fvmCliUpgraded", { version: newVer }),
+          "success"
+        );
+        await Promise.all([
+          get().refreshAll(true),
+          get().checkForFvmCliUpdate({ manual: false, silentToast: true }),
+        ]);
+      } else if (res.exitCode === 0 && !res.upgraded) {
+        set((s) => ({
+          fvmCliUpgrade: {
+            ...s.fvmCliUpgrade,
+            status: "unchanged",
+            requestId: null,
+            command: res.command,
+            previousVersion: res.previousVersion,
+            currentVersion: res.currentVersion,
+            durationMs: res.durationMs,
+            exitCode: res.exitCode,
+            error: null,
+          },
+        }));
+        get().pushToast(
+          translate(locale, "toast.fvmCliUpgradeUnchanged", {
+            version: res.currentVersion ?? cliResult.currentVersion ?? "unknown",
+          }),
+          "warning"
+        );
+        await get().refreshAll(true);
+      } else {
+        const lastLine =
+          get().fvmCliUpgrade.lines.filter((l) => l.trim()).slice(-1)[0] ??
+          `exit code ${res.exitCode}`;
+        set((s) => ({
+          fvmCliUpgrade: {
+            ...s.fvmCliUpgrade,
+            status: "error",
+            requestId: null,
+            command: res.command,
+            durationMs: res.durationMs,
+            exitCode: res.exitCode,
+            error: lastLine,
+          },
+        }));
+        get().pushToast(
+          translate(locale, "toast.fvmCliUpgradeFailed", { err: lastLine }),
           "error"
         );
       }
-      return null;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      set((s) => ({
+        activeRequestIds: s.activeRequestIds.filter((id) => id !== requestId),
+        logs: s.logs.map((l) =>
+          l.id === requestId
+            ? { ...l, status: "ERR", exitCode: -1, lines: [...l.lines, msg] }
+            : l
+        ),
+        fvmCliUpgrade: {
+          ...s.fvmCliUpgrade,
+          status: "error",
+          requestId: null,
+          error: msg,
+        },
+      }));
+      get().pushToast(
+        translate(get().resolvedLocale, "toast.fvmCliUpgradeFailed", { err: msg }),
+        "error"
+      );
+    }
+  },
+
+  cancelFvmCliUpgrade: async () => {
+    const reqId = get().fvmCliUpgrade.requestId;
+    if (!reqId) return;
+    try {
+      await cancelFvmCliUpgradeBridge(reqId);
+    } catch {
+      // ignore
     }
   },
 

@@ -11,7 +11,12 @@ import {
 } from "lucide-react";
 import { BrandLogo } from "./BrandLogo";
 import { useI18n } from "../i18n/useI18n";
-import { getProxyDisplaySummary, hasVisibleAppUpdate, useFvmStore } from "../store/useFvmStore";
+import {
+  getProxyDisplaySummary,
+  hasVisibleAppUpdate,
+  hasVisibleFvmCliUpdate,
+  useFvmStore,
+} from "../store/useFvmStore";
 import { isTauriRuntime } from "../services/fvmBridge";
 import type { ThemeMode } from "../types/fvm";
 
@@ -31,10 +36,14 @@ export function TitleBar() {
     systemProxyInfo,
     updateResult,
     skippedUpdateVersion,
+    fvmCliUpdateResult,
+    skippedFvmCliVersion,
     refreshAll,
   } = useFvmStore();
 
   const hasUpdate = hasVisibleAppUpdate(updateResult, skippedUpdateVersion);
+  const hasCliUpdate = hasVisibleFvmCliUpdate(fvmCliUpdateResult, skippedFvmCliVersion);
+  const hasAnyUpdate = hasUpdate || hasCliUpdate;
 
   const fvmVer = snapshot?.context.fvmVersion ?? "4.3.2";
   const osRaw = (snapshot?.context.osLabel ?? "").toLowerCase();
@@ -94,9 +103,24 @@ export function TitleBar() {
           <span className="font-semibold text-sm tracking-tight whitespace-nowrap shrink-0">
             FVM Orbit
           </span>
-          <span className="text-xs px-1.5 py-0.5 rounded bg-[var(--secondary)] text-[var(--secondary-foreground)] font-mono whitespace-nowrap shrink-0">
-            CLI {fvmVer}
-          </span>
+          <button
+            type="button"
+            onClick={() => openSettings("updates")}
+            title={
+              hasCliUpdate && fvmCliUpdateResult
+                ? t("titleBar.cliBadgeUpdateTooltip", {
+                    current: fvmVer,
+                    latest: fvmCliUpdateResult.latestVersion,
+                  })
+                : t("titleBar.cliBadgeTooltip", { version: fvmVer })
+            }
+            className="inline-flex items-center gap-1.5 text-xs px-1.5 py-0.5 rounded bg-[var(--secondary)] hover:bg-[var(--card)] border border-transparent hover:border-[var(--primary)]/50 text-[var(--secondary-foreground)] font-mono whitespace-nowrap shrink-0 transition cursor-pointer"
+          >
+            <span>CLI {fvmVer}</span>
+            {hasCliUpdate && (
+              <span className="w-1.5 h-1.5 rounded-full bg-[var(--primary)] pulse-dot shrink-0" />
+            )}
+          </button>
           <span className="hidden lg:inline-flex items-center text-xs px-2 py-0.5 rounded-full bg-[var(--card)] border border-[var(--border)] text-[var(--muted-foreground)] font-mono whitespace-nowrap shrink-0">
             {archLabel}
           </span>
@@ -120,11 +144,18 @@ export function TitleBar() {
 
       {/* Right: Update Pill + Proxy Pill + Refresh + Language + Theme + Settings + Quick Switch Popover */}
       <div className="flex items-center gap-2 shrink-0">
-        {hasUpdate && updateResult && (
+        {hasUpdate && updateResult ? (
           <button
             type="button"
             onClick={() => openSettings("updates")}
-            title={t("titleBar.updateAvailableTooltip", { version: updateResult.latestVersion })}
+            title={
+              hasCliUpdate && fvmCliUpdateResult
+                ? t("titleBar.updatesBothAvailableTooltip", {
+                    appVersion: updateResult.latestVersion,
+                    cliVersion: fvmCliUpdateResult.latestVersion,
+                  })
+                : t("titleBar.updateAvailableTooltip", { version: updateResult.latestVersion })
+            }
             className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[var(--primary)]/14 border border-[var(--primary)]/50 hover:bg-[var(--primary)]/20 text-xs font-semibold text-[var(--primary)] transition cursor-pointer"
           >
             <ArrowUpCircle className="w-3.5 h-3.5 shrink-0" />
@@ -132,7 +163,23 @@ export function TitleBar() {
               {t("titleBar.updateAvailableBadge", { version: updateResult.latestVersion })}
             </span>
           </button>
-        )}
+        ) : hasCliUpdate && fvmCliUpdateResult ? (
+          <button
+            type="button"
+            onClick={() => openSettings("updates")}
+            title={t("titleBar.cliUpdateAvailableTooltip", {
+              version: fvmCliUpdateResult.latestVersion,
+            })}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[var(--primary)]/14 border border-[var(--primary)]/50 hover:bg-[var(--primary)]/20 text-xs font-semibold text-[var(--primary)] transition cursor-pointer"
+          >
+            <ArrowUpCircle className="w-3.5 h-3.5 shrink-0" />
+            <span className="font-mono truncate">
+              {t("titleBar.cliUpdateAvailableBadge", {
+                version: fvmCliUpdateResult.latestVersion,
+              })}
+            </span>
+          </button>
+        ) : null}
 
         <button
           type="button"
@@ -193,7 +240,7 @@ export function TitleBar() {
           }`}
         >
           <Settings className="w-3.5 h-3.5" />
-          {hasUpdate && !settingsOpen && (
+          {hasAnyUpdate && !settingsOpen && (
             <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-[var(--primary)] ring-2 ring-[var(--sidebar)] pulse-dot" />
           )}
         </button>

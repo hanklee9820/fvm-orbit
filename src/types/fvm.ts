@@ -262,3 +262,64 @@ export interface UpdateDownloadState {
   savedPath: string | null;
   error: string | null;
 }
+
+export type FvmInstallMethod =
+  | "homebrew"
+  | "pub_global"
+  | "scoop"
+  | "choco"
+  | "standalone"
+  | "unknown";
+
+export interface FvmCliUpdateCheckResult {
+  currentVersion: string | null;
+  latestVersion: string;
+  tagName: string;
+  hasUpdate: boolean;
+  releaseName: string;
+  releaseNotes: string | null;
+  publishedAt: string | null;
+  releaseUrl: string;
+  prerelease: boolean;
+  fvmBin: string;
+  installMethod: FvmInstallMethod | string;
+  installMethodDetail: string | null;
+  canUpgrade: boolean;
+  upgradeCommand: string | null;
+  checkedVia: "github-api" | "github-redirect" | "no-release" | string;
+  proxyUsed: string | null;
+}
+
+export interface FvmCliUpgradeEvent {
+  requestId: string;
+  kind: "started" | "stdout" | "stderr" | "finished" | "cancelled" | "error";
+  line: string | null;
+  exitCode: number | null;
+  durationMs: number | null;
+  command: string | null;
+  previousVersion: string | null;
+  currentVersion: string | null;
+}
+
+export interface FvmCliUpgradeResult {
+  exitCode: number;
+  cancelled: boolean;
+  command: string;
+  installMethod: string;
+  previousVersion: string | null;
+  currentVersion: string | null;
+  upgraded: boolean;
+  durationMs: number;
+}
+
+export interface FvmCliUpgradeState {
+  status: "idle" | "upgrading" | "upgraded" | "unchanged" | "error";
+  requestId: string | null;
+  command: string | null;
+  previousVersion: string | null;
+  currentVersion: string | null;
+  durationMs: number | null;
+  exitCode: number | null;
+  lines: string[];
+  error: string | null;
+}

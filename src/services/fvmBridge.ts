@@ -6,6 +6,9 @@ import type {
   AppVersionInfo,
   CliStreamEvent,
   DoctorOutput,
+  FvmCliUpdateCheckResult,
+  FvmCliUpgradeEvent,
+  FvmCliUpgradeResult,
   LanguagePreference,
   LanguageState,
   ProxySettings,
@@ -152,6 +155,26 @@ export async function cancelUpdateDownload(requestId: string): Promise<boolean> 
 
 export async function openDownloadedUpdate(path: string): Promise<void> {
   return invoke<void>("open_downloaded_update", { path });
+}
+
+export async function checkForFvmCliUpdate(): Promise<FvmCliUpdateCheckResult> {
+  return invoke<FvmCliUpdateCheckResult>("check_fvm_cli_update");
+}
+
+export async function upgradeFvmCli(
+  requestId: string,
+  onEvent: (evt: FvmCliUpgradeEvent) => void
+): Promise<FvmCliUpgradeResult> {
+  const channel = new Channel<FvmCliUpgradeEvent>();
+  channel.onmessage = onEvent;
+  return invoke<FvmCliUpgradeResult>("upgrade_fvm_cli", {
+    requestId,
+    onEvent: channel,
+  });
+}
+
+export async function cancelFvmCliUpgrade(requestId: string): Promise<boolean> {
+  return invoke<boolean>("cancel_fvm_cli_upgrade", { requestId });
 }
 
 export async function pickDirectoryDialog(title: string): Promise<string | null> {

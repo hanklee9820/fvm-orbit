@@ -26,6 +26,9 @@ export function CommandPalette() {
     openAbout,
     openSettings,
     checkForUpdates,
+    fvmCliUpdateResult,
+    fvmCliUpgrade,
+    upgradeFvmCli,
     proxySettings,
     updateProxySettings,
   } = useFvmStore();
@@ -175,6 +178,22 @@ export function CommandPalette() {
       },
     ];
 
+    if (
+      fvmCliUpdateResult?.hasUpdate &&
+      fvmCliUpdateResult.canUpgrade &&
+      fvmCliUpgrade.status !== "upgrading"
+    ) {
+      base.push({
+        id: `upgrade-fvm-cli-${fvmCliUpdateResult.latestVersion}`,
+        title: t("cmdk.upgradeFvmCliTitle", { version: fvmCliUpdateResult.latestVersion }),
+        sub: fvmCliUpdateResult.upgradeCommand ?? "fvm upgrade",
+        action: () => {
+          openSettings("updates");
+          void upgradeFvmCli();
+        },
+      });
+    }
+
     const latestStable = releases?.channels.stable?.version;
     if (latestStable) {
       base.push({
@@ -219,6 +238,9 @@ export function CommandPalette() {
     openAbout,
     openSettings,
     checkForUpdates,
+    fvmCliUpdateResult,
+    fvmCliUpgrade,
+    upgradeFvmCli,
     proxySettings,
     updateProxySettings,
   ]);

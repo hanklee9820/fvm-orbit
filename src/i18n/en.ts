@@ -70,6 +70,12 @@ export const en: Messages = {
     settingsAria: "Open Settings",
     updateAvailableBadge: "Update v{version}",
     updateAvailableTooltip: "FVM Orbit v{version} is available — click to view details",
+    cliUpdateAvailableBadge: "CLI v{version}",
+    cliUpdateAvailableTooltip: "FVM CLI v{version} is available — click to upgrade",
+    cliBadgeTooltip: "Current FVM CLI version {version} (click to check updates)",
+    cliBadgeUpdateTooltip: "FVM CLI v{latest} available (current {current}) — click to upgrade",
+    updatesBothAvailableTooltip:
+      "Updates available: FVM Orbit v{appVersion} & FVM CLI v{cliVersion} — click to view",
     quickSwitchTooltip: "Open Quick Switch popover (also available in macOS menu bar)",
     quickSwitch: "Quick Switch",
   },
@@ -115,6 +121,8 @@ export const en: Messages = {
     aboutTooltip: "About FVM Orbit (version, environment info, and links)",
     versionCheckTooltip: "Current version v{version} (click to check for updates)",
     versionUpdateTooltip: "Update v{latest} available (current v{current}) — click to update",
+    versionCliUpdateTooltip:
+      "FVM Orbit v{appVersion} · FVM CLI v{cliVersion} available — click to upgrade",
   },
 
   console: {
@@ -160,7 +168,8 @@ export const en: Messages = {
     openAboutTitle: "About: About FVM Orbit",
     openAboutSub: "View app version, FVM environment diagnostics, links, and credits",
     checkUpdatesTitle: "Updates: Check for FVM Orbit Updates Now",
-    checkUpdatesSub: "Query GitHub Releases for the latest version and platform installer",
+    checkUpdatesSub: "Check latest releases for both FVM Orbit and FVM CLI",
+    upgradeFvmCliTitle: "Upgrade: Update FVM CLI to v{version}",
     proxyDirectTitle: "Proxy: Switch to Direct (No Proxy)",
     proxyDirectSub: "Clear proxy env vars and set NO_PROXY=*; ideal for mirrors",
     proxySystemTitle: "Proxy: Follow macOS System Proxy",
@@ -277,7 +286,7 @@ export const en: Messages = {
     updates: {
       heading: "Software Updates & About",
       subtitle:
-        "Check GitHub Releases for new versions using your configured proxy and auto-match your platform installer",
+        "Check latest releases for both FVM Orbit and FVM CLI with your proxy and upgrade FVM CLI in one click",
       currentVersionLabel: "Current Version",
       checkNowBtn: "Check for Updates",
       checkingBtn: "Checking…",
@@ -285,9 +294,9 @@ export const en: Messages = {
       notCheckedYet: "Not checked yet",
       autoCheckTitle: "Check for updates on startup",
       autoCheckDesc:
-        "Silently check GitHub Releases after launch without auto-downloading or interrupting your work",
+        "Silently check GitHub Releases for FVM Orbit and FVM CLI after launch without auto-downloading",
       idleHint:
-        'Click "Check for Updates" above to query GitHub Releases for the latest FVM Orbit build.',
+        'Click "Check for Updates" above to query GitHub Releases for FVM Orbit and FVM CLI.',
       checkingHint: "Connecting to GitHub Releases to check for the latest version…",
       upToDateTitle: "You're up to date",
       upToDateDesc: "FVM Orbit v{version} is already the latest official release.",
@@ -321,6 +330,44 @@ export const en: Messages = {
       viaDirectNote: "Checked via direct connection",
       redirectFallbackNote:
         "Version detected via GitHub Releases redirect fallback (API rate-limited)",
+      fvmCli: {
+        heading: "FVM CLI",
+        checking: "Checking for latest FVM CLI release…",
+        notDetected: "FVM CLI not detected",
+        notDetectedDesc:
+          "No local fvm executable was found. The latest release is v{latest}. Please install FVM first.",
+        installDocsBtn: "Install Docs",
+        upToDateTitle: "FVM CLI is up to date",
+        upToDateDesc: "Local FVM CLI v{version} is already the latest official release.",
+        upgradedTitle: "FVM CLI upgraded to v{version}",
+        upgradedDesc: "Completed in {sec}s. Workspace status and local version refreshed.",
+        newVersionTitle: "FVM CLI update available: v{version}",
+        upgradeMethodLabel: "Detected Install Method",
+        commandLabel: "Upgrade Command",
+        upgradeBtn: "Upgrade to v{version}",
+        upgradingLabel: "Upgrading FVM CLI…",
+        cancelUpgradeBtn: "Abort Upgrade",
+        retryUpgradeBtn: "Retry Upgrade",
+        unchangedTitle: "Upgrade exited, but local version is still v{version}",
+        unchangedDesc:
+          "Your package manager source may not have published v{latest} yet, or multiple fvm binaries exist. Expand logs for details.",
+        unsupportedHint:
+          "Automatic upgrade is unavailable for this installation method. Please update manually via FVM docs.",
+        viewLogsLabel: "View Upgrade Logs",
+        openGithubBtn: "View btwld/fvm Releases",
+        errorTitle: "Failed to check FVM CLI updates",
+        upgradeErrorTitle: "Failed to upgrade FVM CLI",
+        idleHint:
+          'Click the refresh button or "Check for Updates" above to check btwld/fvm and detect how to upgrade.',
+        skippedNotice:
+          "Startup reminders are skipped for FVM CLI v{version}. You can still upgrade here or restore reminders.",
+        methodHomebrew: "Homebrew",
+        methodPubGlobal: "Dart Pub Global",
+        methodScoop: "Scoop",
+        methodChoco: "Chocolatey",
+        methodStandalone: "Official Install Script",
+        methodUnknown: "Manual / Unknown",
+      },
     },
     footer: {
       unsavedProxy: "You have unsaved proxy changes",
@@ -541,6 +588,9 @@ export const en: Messages = {
     updateAvailableBadge: "Update v{version}",
     updateAvailableTooltip: "FVM Orbit v{version} is available — click to update",
     fvmCliLabel: "FVM CLI",
+    fvmCliUpdateBadge: "→ v{version}",
+    fvmCliUpdateTooltip: "FVM CLI v{version} is available — click to upgrade",
+    upgradeCliBtn: "Upgrade CLI to v{version}",
     notDetected: "Not detected",
     globalSdkLabel: "Global SDK",
     workspaceLabel: "Local Cache",
@@ -610,6 +660,16 @@ export const en: Messages = {
     updateDownloadFailed: "Failed to download installer: {err}",
     updateSkipped: "Skipped update reminders for v{version}",
     updateOpenFailed: "Failed to open installer: {err}",
+    updatesBothAvailable: "Updates available: FVM Orbit v{appVersion} · FVM CLI v{cliVersion}",
+    updateAllUpToDate: "All up to date (Orbit v{appVersion} · CLI v{cliVersion})",
+    fvmCliUpdateAvailable: "FVM CLI v{version} is available — upgrade in Settings",
+    fvmCliUpToDate: "FVM CLI is already on the latest version (v{version})",
+    fvmCliCheckFailed: "Failed to check FVM CLI updates: {err}",
+    fvmCliUpgraded: "Upgraded FVM CLI to v{version}",
+    fvmCliUpgradeUnchanged: "Upgrade finished; local FVM CLI is still v{version}",
+    fvmCliUpgradeCancelled: "FVM CLI upgrade cancelled",
+    fvmCliUpgradeFailed: "Failed to upgrade FVM CLI: {err}",
+    fvmCliUpdateSkipped: "Skipped FVM CLI update reminders for v{version}",
     diagnosticsCopied: "Copied FVM Orbit environment info to clipboard",
   },
 };
